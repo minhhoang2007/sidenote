@@ -1,0 +1,12 @@
+name: check
+on: { push: { branches: [check] } }
+permissions: { contents: write }
+jobs:
+  run:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash t/check.sh
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots }

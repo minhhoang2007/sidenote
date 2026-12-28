@@ -1,0 +1,8 @@
+The step that usually feels like magic is the choice of $\lambda$. It is not a guess: $\lambda v$ is the **shadow of $u$ on the line through $v$**, so $u - \lambda v$ is what is left over, and it is perpendicular to $v$ [[1]].
+
+1. A squared length is never negative, so $\|u - \lambda v\|^2 \ge 0$.
+2. Expanding and putting in $\lambda = \langle u,v\rangle/\|v\|^2$ gives
+$$\|u\|^2 - \frac{|\langle u,v\rangle|^2}{\|v\|^2} \ge 0.$$
+3. Multiply by $\|v\|^2$ and you have the inequality.
+
+Equality needs the leftover to vanish, so $u$ and $v$ are parallel [[2, 3]].

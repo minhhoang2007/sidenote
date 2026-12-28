@@ -1,0 +1,2 @@
+#!/usr/bin/env node
+const fs=require('fs');process.stdin.resume().on('end',()=>{for(const w of fs.readFileSync(process.env.HOME+'/answer.txt','utf8').match(/\S+\s*/g))console.log(JSON.stringify({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:w}}}));console.log(JSON.stringify({type:'result',is_error:false,result:'x'}))});
