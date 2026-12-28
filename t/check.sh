@@ -20,11 +20,11 @@ key(){ osascript -e "tell application \"System Events\" to $1"; sleep ${2:-1}; }
 size(){ osascript -e 'tell application "System Events" to tell process "Sidenote" to set position of window 1 to {60, 50}' -e 'tell application "System Events" to tell process "Sidenote" to set size of window 1 to {1300, 800}'; sleep 1.5; }
 P="$HOME/Documents/Study/Cauchy-Schwarz.pdf"
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
-open -a $app "$P"; sleep 8; size; screencapture -x shots/full.png
-ui Tools Highlight; cliclick -e 40 dd:348,203 w:100 dm:450,203 w:60 dm:610,203 w:100 du:610,203; sleep 1; ui Tools "Select Text"
+open -a $app "$P"; sleep 8; screencapture -x shots/full.png; size
 ui Tools "Snip and Ask"; cliclick -e 40 dd:320,300 w:100 dm:500,350 w:60 dm:760,420 w:100 du:760,420; sleep 2
 key 'keystroke "Why this choice of lambda?"'; key 'key code 36' 4; screencapture -x shots/full2.png
 osascript -e 'tell application "Sidenote" to quit'; sleep 3
+for d in ~/.sidenote/docs/*/; do echo '[{"type":"highlight","n":1,"color":"yellow","rects":[{"x":0.12,"y":0.1635,"w":0.437,"h":0.0215}]}]' > $d/marks.json; done
 sed -i '' 's/"modelName":"Claude Sonnet"/"modelName":"Claude"/' ~/.sidenote/docs/*/chat.json
 for m in dark light; do
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $m = dark ] && echo true || echo false)"; sleep 1

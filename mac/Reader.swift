@@ -162,7 +162,7 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
         if !chatItem.isCollapsed { split.splitView.setPosition(split.splitView.bounds.width - 390, ofDividerAt: 1) }
         pane.view.autoScales = true
         DispatchQueue.main.async {
-            if let v = meta.view { pane.restore(v) }
+            if let v = meta.view, v.n != nil { pane.restore(v) } else { pane.go(1) }
             self.pageChanged()
         }
         window?.makeFirstResponder(pane.view)
