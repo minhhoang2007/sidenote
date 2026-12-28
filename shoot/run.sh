@@ -26,11 +26,11 @@ for m in light dark; do
   osascript -e 'tell application "Sidenote" to quit'; sleep 3
 done
 echo '[]' > $D/chat.json; opens
-ui Tools "Snip and Ask"; cliclick -e 40 dd:$((X+318)),$((Y+343)) w:100 dm:$((X+500)),$((Y+400)) w:60 dm:$((X+908)),$((Y+563)) w:200; screencapture -x -o -l$(./win) shots/snip.png; cliclick du:$((X+908)),$((Y+563)); sleep 2; screencapture -x -o -l$(./win) shots/attached.png
+ui Tools "Snip and Ask"; cliclick -e 40 dd:$((X+318)),$((Y+331)) w:100 dm:$((X+500)),$((Y+400)) w:60 dm:$((X+908)),$((Y+563)) w:200; screencapture -x -o -l$(./win) shots/snip.png; cliclick du:$((X+908)),$((Y+563)); sleep 2; screencapture -x -o -l$(./win) shots/attached.png
 osascript -e 'tell application "Sidenote" to quit'; sleep 3
 cp shoot/chat.json $D/chat.json; python3 - <<'S'
 import json,os
 p=os.path.expanduser('~/.sidenote/settings.json'); d=json.load(open(p)); d['model']='codex:gpt-6.3-astra@high'; json.dump(d,open(p,'w'))
 S
-opens; cliclick c:$((X+1010)),$((Y+888)); sleep 4; screencapture -x -o -l$(./win) shots/models.png
+opens; cliclick c:$((X+1200)),$((Y+800)); sleep 2; cliclick c:$((X+1010)),$((Y+888)); sleep 4; screencapture -x -o -l$(./win) shots/models.png
 true
