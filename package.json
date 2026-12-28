@@ -1,0 +1,29 @@
+{
+  "name": "sidenote",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AI assistant for reading documents",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@vscode/markdown-it-katex": "^1.1.2",
+    "docx-preview": "^0.4.1",
+    "dompurify": "^3.5.2",
+    "esbuild": "^0.28.2",
+    "highlight.js": "^11.13.0",
+    "jszip": "^3.10.2",
+    "katex": "^0.19.4",
+    "lucide-static": "^1.96.0",
+    "markdown-it": "^15.2.2",
+    "pptx-preview": "^1.0.7",
+    "xlsx": "^0.18.5"
+  },
+  "overrides": {
+    "katex": "$katex"
+  }
+}
