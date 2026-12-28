@@ -1,6 +1,6 @@
 # Sidenote
 
-An AI assistant for reading documents, papers or anything readable. Ask about any part of a file and get the answer right beside it.
+Read documents with an AI chat beside the page. Select text or snip any part to ask about it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.webp">
@@ -12,16 +12,13 @@ An AI assistant for reading documents, papers or anything readable. Ask about an
   <img src="docs/models.webp" width="49%" alt="Choosing a model and its effort level">
 </p>
 
-- Opens PDF, Word, PowerPoint, Excel, EPUB, Markdown, notebooks, images and code
-- Works with Claude, GPT, Gemini, local models and any OpenAI-compatible API
-- Snip a figure or select text to ask about it, and each file keeps its own chat
-- Highlights, underlines, drawings and notes on PDFs, without changing the original file
+- PDF, Office, EPUB, Markdown, notebooks, images and code
+- Claude, GPT, Gemini, local models and OpenAI-compatible APIs
+- Highlights, drawings and notes on PDFs without changing the original file
 
 ## Install
 
-Download `Sidenote.zip` from the releases page, unzip it and move the app to Applications. It needs macOS 14 or newer.
-
-The app is not signed with an Apple developer account, so macOS blocks it the first time. Go to System Settings, Privacy & Security, and choose Open Anyway.
+Download `Sidenote.zip` from Releases and move the app to Applications (macOS 14+). If blocked on first open, allow it in System Settings > Privacy & Security.
 
 ## Build
 
