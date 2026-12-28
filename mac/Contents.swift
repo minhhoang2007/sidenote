@@ -16,6 +16,7 @@ final class ContentsList: NSScrollView, NSTableViewDataSource, NSTableViewDelega
         table.style = .sourceList
         table.backgroundColor = .clear
         table.usesAutomaticRowHeights = true
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -25,6 +26,11 @@ final class ContentsList: NSScrollView, NSTableViewDataSource, NSTableViewDelega
         drawsBackground = false
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        table.sizeLastColumnToFit()
+    }
 
     @objc private func pick() { if items.indices.contains(table.clickedRow) { items[table.clickedRow].go() } }
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }

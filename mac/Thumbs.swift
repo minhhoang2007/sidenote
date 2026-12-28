@@ -57,6 +57,7 @@ final class ThumbList: NSScrollView, NSTableViewDataSource, NSTableViewDelegate 
         table.style = .plain
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.selectionHighlightStyle = .regular
         table.dataSource = self
         table.delegate = self
@@ -87,6 +88,7 @@ final class ThumbList: NSScrollView, NSTableViewDataSource, NSTableViewDelegate 
         super.layout()
         if abs(laidOut - contentView.bounds.width) > 1, table.numberOfRows > 0 {
             laidOut = contentView.bounds.width
+            table.sizeLastColumnToFit()
             table.noteHeightOfRows(withIndexesChanged: IndexSet(0..<table.numberOfRows))
         }
     }
