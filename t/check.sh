@@ -1,23 +1,22 @@
 set -x
 mkdir -p shots ~/.local/bin ~/Documents/Study; cp t/claude ~/.local/bin/claude; chmod +x ~/.local/bin/claude; cp t/answer.txt ~/; cp t/*.pdf t/*.md ~/Documents/Study/
-gh release download v1.0 -p Sidenote.zip -D dl || gh release download -p Sidenote.zip -D dl
-ditto -x -k dl/Sidenote.zip ~/Applications; app=~/Applications/Sidenote.app; lipo -archs $app/Contents/MacOS/*; codesign -v $app && echo signed
-defaults write -g AppleInterfaceStyle Dark; osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'
-SIDENOTE_PORT=4999 $app/Contents/MacOS/sidenote-server & sleep 1
-B=http://127.0.0.1:4999/api; P="$HOME/Documents/Study/Cauchy-Schwarz.pdf"
-id=$(curl -s --data-binary @"$P" -X POST -G --data-urlencode "name=Cauchy-Schwarz.pdf" --data-urlencode "path=$P" "$B/docs" | plutil -extract id raw -); echo "id $id"
-id=$(curl -s -X POST --data-binary @"$P" "$B/docs?name=Cauchy-Schwarz.pdf&path=$HOME/Documents/Study/Cauchy-Schwarz.pdf" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])'); echo "id $id"
-curl -s -X PUT "$B/docs/$id/marks" -d '[{"type":"highlight","n":1,"color":"yellow","rects":[{"x":0.12,"y":0.165,"w":0.4,"h":0.02}]},{"type":"underline","n":1,"color":"blue","rects":[{"x":0.12,"y":0.385,"w":0.5,"h":0.02}]},{"type":"pen","n":1,"color":"pink","points":[[0.65,0.2],[0.7,0.24],[0.76,0.22],[0.82,0.28]]},{"type":"note","n":1,"color":"green","x":0.7,"y":0.35,"text":"Nhớ kỹ bước này"}]'
-curl -s -X POST "$B/docs/$id/ask" -d '{"model":"claude:sonnet","modelName":"Claude Sonnet","text":"Why this choice of λ?","snips":[{"n":1,"label":"p. 1","rect":{"x":0.1,"y":0.29,"w":0.6,"h":0.12},"text":"Proof. Otherwise let λ = ⟨u,v⟩/‖v‖²","image":null}],"context":"[[1]] p. 1","scope":"all"}'; sleep 2; kill %1
-open -a $app "$P"; sleep 9; screencapture -x shots/1.png
-open -a $app ~/Documents/Study/Tree-DP.md; sleep 6; screencapture -x shots/2.png
-ui(){ osascript -e "tell application \"System Events\" to tell process \"Sidenote\" to click menu item \"$2\" of menu 1 of menu bar item \"$1\" of menu bar 1"; sleep ${3:-2}; }
-osascript -e 'tell application "System Events" to tell process "Sidenote" to get name of every menu bar item of menu bar 1'
-osascript -e 'tell application "System Events" to keystroke tab using {control down}'; sleep 2
-ui View "Show Markup Toolbar"; screencapture -x shots/3.png
-ui Tools "Snip and Ask"; screencapture -x shots/4.png; osascript -e 'tell application "System Events" to key code 53'; sleep 1
-osascript -e 'tell application "System Events" to keystroke "f" using command down'; sleep 1; osascript -e 'tell application "System Events" to keystroke "lemma"'; sleep 2; screencapture -x shots/5.png
-ui File Library 3; screencapture -x shots/6.png
-ps aux | grep -i sidenote | grep -v grep; cat $TMPDIR/sidenote.log; ls ~/Library/Logs/DiagnosticReports | grep -i sidenote
-osascript -e 'tell application "Sidenote" to quit'; sleep 2; pgrep -fl sidenote-server || echo "server gone after quit"
-true
+rustup target add aarch64-apple-darwin; ./build.sh || exit 1
+app=$PWD/dist/Sidenote.app; HOMEBREW_NO_AUTO_UPDATE=1 brew install cliclick >/dev/null 2>&1
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; defaults write com.apple.dock autohide -bool true; killall Dock
+P="$HOME/Documents/Study/Cauchy-Schwarz.pdf"
+open -a $app ~/Documents/Study/Tree-DP.md; sleep 8; open -a $app "$P"; sleep 7
+ui(){ osascript -e "tell application \"System Events\" to tell process \"Sidenote\" to click menu item \"$2\" of menu 1 of menu bar item \"$1\" of menu bar 1"; sleep ${3:-1.5}; }
+key(){ osascript -e "tell application \"System Events\" to $1"; sleep ${2:-1}; }
+shot(){ screencapture -x shots/$1.png; }
+drag(){ cliclick -e 40 dd:$1,$2 w:100 dm:$((($1+$3)/2)),$((($2+$4)/2)) w:60 dm:$3,$4 w:100 du:$3,$4; sleep 1.2; }
+shot 1
+ui Tools Highlight; drag 240 212 400 212
+ui Tools Draw; drag 420 250 520 330; shot 2
+ui Edit Undo; ui View "Show Markup Toolbar"; ui Tools "Snip and Ask"; cliclick -e 40 dd:215,230 w:100 dm:300,300 w:60 dm:560,360 w:100; shot 3; cliclick du:560,360; sleep 2
+key 'keystroke "why?"' 1; shot 4; key 'key code 36' 4; shot 5
+key 'keystroke "f" using command down'; key 'keystroke "lemma"' 2; key 'key code 36' 2; shot 6; key 'key code 53'
+osascript -e 'tell application "System Events" to tell process "Sidenote" to get entire contents of window 1' | tr ',' '\n' | grep -i "choose\|sonnet" | head
+cliclick c:690,665; sleep 2; shot 7; key 'key code 53'
+key 'keystroke tab using control down' 2; shot 8
+cat ~/.sidenote/docs/*/marks.json; echo; ls ~/Library/Logs/DiagnosticReports | grep -i sidenote
+osascript -e 'tell application "Sidenote" to quit'; sleep 2; pgrep -fl sidenote-server || echo "server gone after quit"; true

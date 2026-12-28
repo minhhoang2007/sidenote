@@ -195,7 +195,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Rotate Left", #selector(R.rotateLeft(_:)), "l"), item("Rotate Right", #selector(R.rotateRight(_:)), "r"), line(),
             item("Clear Chat…", #selector(R.clearChat(_:))),
         ])
-        NSApp.windowsMenu = menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:)))])
+        NSApp.windowsMenu = menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:))), line(),
+            item("Show Next Tab", #selector(NSWindow.selectNextTab(_:)), "\t", .control), item("Show Previous Tab", #selector(NSWindow.selectPreviousTab(_:)), "\t", [.control, .shift])])
         return bar
     }
 }

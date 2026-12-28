@@ -17,9 +17,9 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
     private let sideItem: NSSplitViewItem
     private let mainItem: NSSplitViewItem
     private let chatItem: NSSplitViewItem
-    private let sideView = NSVisualEffectView()
+    private let sideView = Backdrop()
     private let mainView = NSView()
-    private let thumbs = PDFThumbnailView()
+    private let thumbs = ThumbList()
     private let contents = ContentsList()
     private let web = WebPane()
     private var pdf: PDFPane?
@@ -66,8 +66,7 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
         chatItem.isCollapsed = true
         [sideItem, mainItem, chatItem].forEach(split.addSplitViewItem)
         split.splitView.dividerStyle = .thin
-        sideView.material = .sidebar
-        sideView.blendingMode = .behindWindow
+        sideView.wantsLayer = true
 
         w.contentViewController = split
         w.setContentSize(NSSize(width: 1320, height: 860))
@@ -148,11 +147,8 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
         show(pane, in: mainView)
         pane.load(meta.marks ?? [])
 
-        thumbs.pdfView = pane.view
-        thumbs.thumbnailSize = NSSize(width: 126, height: 178)
-        thumbs.maximumNumberOfColumns = 1
-        thumbs.backgroundColor = .clear
-        thumbs.allowsDragging = false
+        thumbs.show(pane.document)
+        thumbs.go = { [weak pane] n in pane?.go(n) }
         contents.items = headings(pane.document.outlineRoot, 0)
         place.total = pane.document.pageCount
 
@@ -273,6 +269,7 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
 
     func saveMarks(_ list: [Mark]) {
         if let id = meta?.id { Server.shared.put("docs/\(id)/marks", list) }
+        thumbs.refresh(place.n)
         refreshTools()
     }
 
@@ -281,6 +278,7 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
         place.n = pdf.current
         window?.subtitle = "Page \(place.n) of \(place.total)"
         web.run("page", place.n)
+        thumbs.mark(place.n)
         viewTimer?.invalidate()
         viewTimer = .scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.saveView() } }
     }
@@ -329,6 +327,8 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
             i.action = #selector(toggleHighlight(_:))
             i.menu = inkMenu(underline: true)
             i.isBordered = true
+            i.autovalidates = false
+            i.isEnabled = pdf != nil
             highlightItem = i
             return i
         case .snip: return button("viewfinder", "Snip", "Snip an area to ask about", #selector(snip(_:)))
@@ -449,6 +449,7 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
         }
         let base = symbol("highlighter", "Highlight")
         highlightItem?.image = tool == .highlight ? base.withSymbolConfiguration(.init(paletteColors: [ink.strong])) : base
+        highlightItem?.isEnabled = pdf != nil
         window?.toolbar?.validateVisibleItems()
     }
 
@@ -490,6 +491,7 @@ final class ReaderController: NSWindowController, NSWindowDelegate, NSToolbarDel
         guard let pdf, let page = pdf.view.currentPage else { return }
         page.rotation = (page.rotation + d + 360) % 360
         pdf.view.layoutDocumentView()
+        thumbs.refresh(place.n, resized: true)
         saveView()
     }
 
