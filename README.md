@@ -1,6 +1,6 @@
 # Sidenote
 
-A document reader for Mac with an AI chat beside the page. Snip or select the part that is hard to follow and ask about it. Each file keeps its own chat.
+An AI assistant for reading documents, papers or anything readable. Ask about any part of a file and get the answer right beside it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
@@ -8,7 +8,8 @@ A document reader for Mac with an AI chat beside the page. Snip or select the pa
 </picture>
 
 - Opens PDF, Word, PowerPoint, Excel, EPUB, Markdown, notebooks, images and code
-- Works with Claude CLI, Gemini CLI, Antigravity CLI, Ollama and LM Studio
+- Works with Claude, GPT, Gemini, local models and any OpenAI-compatible API
+- Snip a figure or select text to ask about it, and each file keeps its own chat
 - Highlights, underlines, drawings and notes on PDFs, without changing the original file
 
 ## Install

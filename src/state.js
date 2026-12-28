@@ -11,7 +11,7 @@ const push = debounce(() => {
 export function saveSettings(patch) { Object.assign(app.settings, patch); Object.assign(waiting, patch); push(); }
 
 export async function loadModels() {
-  app.groups = await call('models');
+  [app.groups, app.services] = await Promise.all([call('models'), call('services')]);
   app.onmodel();
 }
 

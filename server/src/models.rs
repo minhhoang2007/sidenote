@@ -44,7 +44,19 @@ pub struct Models {
     http: reqwest::Client,
     known: RwLock<HashMap<String, Value>>,
     agy: Mutex<Option<Vec<Value>>>,
+    codex: Mutex<Option<Vec<Value>>>,
+    /// Client for online services. Unlike the local one it respects the system proxy.
+    web: reqwest::Client,
+    services: RwLock<Services>,
+    keys: PathBuf,
     pub urls: RwLock<[String; 2]>,
+}
+
+/// Online services that speak the OpenAI API, each with its address and key.
+#[derive(Default)]
+struct Services {
+    list: serde_json::Map<String, Value>,
+    cache: HashMap<String, (std::time::Instant, Vec<Value>)>,
 }
 
 // ---------- processes ----------
@@ -182,7 +194,7 @@ impl Cli<'_> {
 
     /// Older versions may not know a flag. Drop the one they complain about and try again.
     async fn run(&self, mut args: Vec<String>, on: &mut (dyn FnMut(&Value) -> Res<()> + Send)) -> Res<()> {
-        static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)(?:unknown (?:option|argument|flag)s?|flag provided but not defined)[:\s]*['"]?-+([\w-]+)"#).unwrap());
+        static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)(?:unknown (?:option|argument|flag)s?|unexpected argument|flag provided but not defined)[:\s]*['"]?-+([\w-]+)"#).unwrap());
         for _ in 0..6 {
             let Err(e) = self.once(&args, on).await else { return Ok(()) };
             let Some(at) = UNKNOWN.captures(&e).and_then(|c| args.iter().position(|a| *a == format!("--{}", &c[1]))) else { return Err(e) };
@@ -244,8 +256,14 @@ fn budget(ctx: u64, keep: u64) -> u64 {
 }
 
 impl Models {
-    pub fn new() -> Self {
+    pub fn new(root: &Path) -> Self {
+        let keys = root.join("services.json");
+        let list = std::fs::read(&keys).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Models {
+            codex: Default::default(),
+            web: reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build().expect("http client"),
+            services: RwLock::new(Services { list, cache: HashMap::new() }),
+            keys,
             http: reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build().expect("http client"),
             known: Default::default(),
             agy: Default::default(),
@@ -270,8 +288,8 @@ impl Models {
     // ---------- listing ----------
 
     pub async fn list(&self) -> Value {
-        let (claude, gemini, agy, ollama, lm) = tokio::join!(self.list_claude(), self.list_gemini(), self.list_agy(), self.list_ollama(), self.list_lmstudio());
-        let groups = [("claude", "Claude CLI", claude), ("gemini", "Gemini CLI", gemini), ("antigravity", "Antigravity CLI", agy), ("ollama", "Ollama", ollama), ("lmstudio", "LM Studio", lm)];
+        let (claude, codex, gemini, agy, ollama, lm, api) = tokio::join!(self.list_claude(), self.list_codex(), self.list_gemini(), self.list_agy(), self.list_ollama(), self.list_lmstudio(), self.list_api());
+        let groups = [("claude", "Claude CLI", claude), ("codex", "Codex CLI", codex), ("antigravity", "Antigravity CLI", agy), ("gemini", "Gemini CLI", gemini), ("ollama", "Ollama", ollama), ("lmstudio", "LM Studio", lm), ("api", "API", api)];
         let mut known = HashMap::new();
         let out: Vec<Value> = groups
             .into_iter()
@@ -292,6 +310,41 @@ impl Models {
     async fn list_claude(&self) -> Res<Vec<Value>> {
         which("claude").await.ok_or("The claude command was not found.")?;
         Ok(vec![model("sonnet", "Claude Sonnet"), model("opus", "Claude Opus"), model("haiku", "Claude Haiku"), model("fable", "Claude Fable")])
+    }
+
+    async fn list_codex(&self) -> Res<Vec<Value>> {
+        let bin = which("codex").await.ok_or("The codex command was not found.")?;
+        let mut cache = self.codex.lock().await;
+        if cache.is_none() {
+            let out = exec(&bin, &["debug", "models"], 15).await.unwrap_or_default();
+            let all: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+            let mut list = vec![];
+            for m in all["models"].as_array().into_iter().flatten().filter(|m| m["visibility"] == "list") {
+                let (Some(slug), name) = (m["slug"].as_str(), m["display_name"].as_str()) else { continue };
+                let sees = m["input_modalities"].as_array().is_none_or(|a| a.iter().any(|k| k == "image"));
+                let efforts: Vec<&str> = m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|l| l["effort"].as_str()).filter(|e| ["low", "medium", "high", "xhigh", "max"].contains(e)).collect();
+                let name = name.unwrap_or(slug);
+                let about = m["description"].as_str().unwrap_or("").trim_end_matches('.');
+                if efforts.is_empty() {
+                    let mut v = model(slug, name);
+                    v["vision"] = json!(sees);
+                    v["about"] = json!(about);
+                    list.push(v);
+                }
+                for e in efforts {
+                    let mut v = model(&format!("{slug}@{e}"), name);
+                    v["vision"] = json!(sees);
+                    v["about"] = json!(about);
+                    v["effort"] = json!(e);
+                    v["base"] = json!(name);
+                    list.push(v);
+                }
+            }
+            if !list.is_empty() {
+                *cache = Some(list);
+            }
+        }
+        Ok(cache.clone().unwrap_or_else(|| vec![model("default", "GPT (default)")]))
     }
 
     async fn list_gemini(&self) -> Res<Vec<Value>> {
@@ -378,6 +431,101 @@ impl Models {
             .collect())
     }
 
+    // ---------- online services ----------
+
+    /// What the page may know about the services: everything but the keys.
+    pub async fn services_json(&self) -> Value {
+        json!(self.services.read().await.list.iter().map(|(id, s)| json!({ "id": id, "name": s["name"], "url": s["url"] })).collect::<Vec<_>>())
+    }
+
+    /// Adds a service after checking that its address and key work.
+    pub async fn add_service(&self, v: &Value) -> Res<()> {
+        let id = v["id"].as_str().unwrap_or("");
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+            return Err("Give the service a name.".into());
+        }
+        let url = v["url"].as_str().unwrap_or("").trim().trim_end_matches('/').to_string();
+        let name = host(&url).split(['/', ':']).next().unwrap_or("");
+        let near = name == "localhost" || ["127.", "10.", "192.168."].iter().any(|p| name.starts_with(p));
+        if name.is_empty() || !(url.starts_with("https://") || url.starts_with("http://") && near) {
+            return Err("The address has to start with https://".into());
+        }
+        let entry = json!({ "name": v["name"], "url": url, "key": v["key"].as_str().unwrap_or("").trim() });
+        let found = self.fetch_service(id, &entry).await?;
+        if found.is_empty() {
+            return Err("The service answered, but lists no chat models.".into());
+        }
+        let mut s = self.services.write().await;
+        s.list.insert(id.into(), entry);
+        s.cache.insert(id.into(), (std::time::Instant::now(), found));
+        self.save_services(&s)
+    }
+
+    pub async fn remove_service(&self, id: &str) -> Res<()> {
+        let mut s = self.services.write().await;
+        s.list.remove(id);
+        s.cache.remove(id);
+        self.save_services(&s)
+    }
+
+    /// Holds keys, so only this user may read the file.
+    fn save_services(&self, s: &Services) -> Res<()> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let tmp = self.keys.with_extension("tmp");
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(json!(s.list).to_string().as_bytes()).and_then(|_| std::fs::rename(&tmp, &self.keys)).map_err(|e| e.to_string())
+    }
+
+    async fn fetch_service(&self, id: &str, s: &Value) -> Res<Vec<Value>> {
+        static SKIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)embed|whisper|tts|audio|realtime|transcri|moderation|dall-e|image|sora|rerank|davinci|babbage|instruct-0914|guard").unwrap());
+        let url = s["url"].as_str().unwrap_or("");
+        let r = self.web.get(format!("{url}/models")).bearer_auth(s["key"].as_str().unwrap_or("")).timeout(Duration::from_secs(12)).send().await.map_err(|_| format!("Nothing answered at {}.", host(url)))?;
+        match r.status().as_u16() {
+            200..=299 => {}
+            401 | 403 => return Err(format!("{} did not accept this key.", host(url))),
+            n => return Err(format!("{} answered with error {n}.", host(url))),
+        }
+        let v: Value = r.json().await.map_err(|_| format!("{} did not send a list of models. Check the address.", host(url)))?;
+        let mut out: Vec<Value> = v["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let name = m["id"].as_str().filter(|n| !SKIP.is_match(n))?;
+                let sees = m["architecture"]["input_modalities"].as_array().map(|a| a.iter().any(|k| k == "image")).or(m["capabilities"]["vision"].as_bool()).unwrap_or(!name.contains("deepseek"));
+                let ctx = m["context_length"].as_u64().or(m["max_context_length"].as_u64()).unwrap_or(128_000);
+                let shown = m["name"].as_str().unwrap_or(name);
+                Some(json!({ "id": format!("{id}/{name}"), "name": shown, "about": s["name"], "vision": sees, "budget": budget(ctx, 4000).min(400_000) }))
+            })
+            .collect();
+        out.sort_by_key(|m| m["name"].as_str().unwrap_or("").to_lowercase());
+        Ok(out)
+    }
+
+    async fn list_api(&self) -> Res<Vec<Value>> {
+        let list = self.services.read().await.list.clone();
+        if list.is_empty() {
+            return Err("No service added yet.".into());
+        }
+        let each = list.iter().map(|(id, s)| async move {
+            if let Some((at, m)) = self.services.read().await.cache.get(id) {
+                if at.elapsed() < Duration::from_secs(600) {
+                    return Ok(m.clone());
+                }
+            }
+            let m = self.fetch_service(id, s).await?;
+            self.services.write().await.cache.insert(id.clone(), (std::time::Instant::now(), m.clone()));
+            Ok::<_, String>(m)
+        });
+        let (good, bad): (Vec<_>, Vec<_>) = futures_util::future::join_all(each).await.into_iter().partition(Result::is_ok);
+        let models: Vec<Value> = good.into_iter().flatten().flatten().collect();
+        match bad.into_iter().next() {
+            Some(Err(e)) if models.is_empty() => Err(e),
+            _ => Ok(models),
+        }
+    }
+
     // ---------- running ----------
 
     pub async fn run(&self, reference: &str, mut r: Request<'_>) -> Res<()> {
@@ -385,9 +533,10 @@ impl Models {
         r.model = id;
         match provider {
             "claude" => claude(r).await,
+            "codex" => codex(r).await,
             "gemini" => gemini(r).await,
             "antigravity" => antigravity(r).await,
-            "ollama" | "lmstudio" => {
+            "ollama" | "lmstudio" | "api" => {
                 if !self.known.read().await.contains_key(reference) {
                     self.list().await;
                 }
@@ -395,15 +544,32 @@ impl Models {
                 let cancel = r.cancel.clone();
                 tokio::select! {
                     _ = cancel.cancelled() => Ok(()),
-                    out = async { if provider == "ollama" { self.ollama(r, info).await } else { self.lmstudio(r, info).await } } => out,
+                    out = async { match provider {
+                        "ollama" => self.ollama(r, info).await,
+                        "lmstudio" => {
+                            let url = format!("{}/v1", self.urls.read().await[1]);
+                            self.completions(&self.http, &url, None, r, info).await
+                        }
+                        _ => {
+                            let (service, name) = r.model.split_once('/').ok_or("Pick a model first.")?;
+                            let s = self.services.read().await.list.get(service).cloned().ok_or("This service was removed. Pick another model.")?;
+                            r.model = name;
+                            self.completions(&self.web, s["url"].as_str().unwrap_or(""), s["key"].as_str().filter(|k| !k.is_empty()), r, info).await
+                        }
+                    } } => out,
                 }
             }
             _ => Err("Pick a model first.".into()),
         }
     }
 
-    async fn post(&self, url: &str, path: &str, body: Value) -> Res<reqwest::Response> {
-        let r = self.http.post(format!("{url}{path}")).json(&body).send().await.map_err(|_| format!("Nothing answered at {}. Start the model server and try again.", host(url)))?;
+    async fn post(&self, http: &reqwest::Client, url: &str, path: &str, key: Option<&str>, body: Value) -> Res<reqwest::Response> {
+        let mut q = http.post(format!("{url}{path}")).json(&body);
+        if let Some(k) = key {
+            q = q.bearer_auth(k);
+        }
+        let hint = if key.is_some() { "Check your connection" } else { "Start the model server" };
+        let r = q.send().await.map_err(|_| format!("Nothing answered at {}. {hint} and try again.", host(url).trim_end_matches("/v1")))?;
         if r.status().is_success() {
             return Ok(r);
         }
@@ -429,7 +595,7 @@ impl Models {
             messages.push(v);
         }
         let url = self.urls.read().await[0].clone();
-        let res = self.post(&url, "/api/chat", json!({ "model": r.model, "stream": true, "options": { "num_ctx": ctx }, "messages": messages })).await?;
+        let res = self.post(&self.http, &url, "/api/chat", None, json!({ "model": r.model, "stream": true, "options": { "num_ctx": ctx }, "messages": messages })).await?;
         each_line(res, |l| {
             let v: Value = serde_json::from_str(l).map_err(|e| e.to_string())?;
             if let Some(e) = v["error"].as_str() {
@@ -444,7 +610,7 @@ impl Models {
         .await
     }
 
-    async fn lmstudio(&self, r: Request<'_>, info: Value) -> Res<()> {
+    async fn completions(&self, http: &reqwest::Client, url: &str, key: Option<&str>, r: Request<'_>, info: Value) -> Res<()> {
         let vision = info["vision"] == true;
         let mut messages = vec![json!({ "role": "system", "content": r.system })];
         for m in r.messages {
@@ -457,8 +623,7 @@ impl Models {
             };
             messages.push(json!({ "role": role(m), "content": content }));
         }
-        let url = self.urls.read().await[1].clone();
-        let res = self.post(&url, "/v1/chat/completions", json!({ "model": r.model, "stream": true, "messages": messages })).await?;
+        let res = self.post(http, url, "/chat/completions", key, json!({ "model": r.model, "stream": true, "messages": messages })).await?;
         each_line(res, |l| {
             let Some(body) = l.strip_prefix("data:").map(str::trim).filter(|b| *b != "[DONE]") else { return Ok(()) };
             let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
@@ -542,6 +707,43 @@ async fn claude(r: Request<'_>) -> Res<()> {
         Ok(())
     })
     .await
+}
+
+async fn codex(r: Request<'_>) -> Res<()> {
+    let bin = which("codex").await.ok_or("The codex command was not found.")?;
+    let tmp = Temp::new()?;
+    let mut args = strings(&["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only", "--disable", "shell_tool", "--web-search", "disabled"]);
+    let (name, effort) = r.model.split_once('@').unwrap_or((r.model, ""));
+    if name != "default" {
+        args.extend(strings(&["--model", name]));
+    }
+    if !effort.is_empty() {
+        args.extend(strings(&["--effort", effort]));
+    }
+    for i in save_images(&tmp.0, &images(r.messages))? {
+        args.extend(strings(&["--image", &tmp.0.join(i).to_string_lossy()]));
+    }
+    // Reads the prompt from stdin. The separator keeps --image from swallowing it.
+    args.extend(strings(&["--", "-"]));
+    let input = format!("{}\n\n=====\n\n{}\n\nAnswer in your reply only. Do not run commands or create files.", r.system, transcript(r.messages));
+    let cli = Cli { bin: &bin, env: vec![], input, dir: &tmp.0, cancel: r.cancel };
+    let mut got = false;
+    (r.emit)(Ev::Status("Thinking".into()));
+    cli.run(args, &mut |v| {
+        match v["type"].as_str() {
+            Some("item.completed") if v["item"]["type"] == "agent_message" => {
+                if got {
+                    (r.emit)(Ev::Delta("\n\n".into()));
+                }
+                got |= text(&v["item"]["text"], r.emit);
+            }
+            Some("turn.failed") => return Err(v["error"]["message"].as_str().unwrap_or("Codex CLI returned an error.").into()),
+            _ => {}
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| if e.contains("Not logged in") || e.contains("codex login") { "Codex CLI is not signed in. Run \"codex login\" in a terminal and sign in with your ChatGPT account.".into() } else { e })
 }
 
 async fn gemini(r: Request<'_>) -> Res<()> {

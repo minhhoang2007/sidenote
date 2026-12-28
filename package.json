@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Document reader with an AI chat beside the page",
+  "description": "AI assistant for reading documents",
   "scripts": {
     "build": "node build.mjs"
   },

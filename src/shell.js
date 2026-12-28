@@ -1,7 +1,7 @@
 // One page, three uses inside the app window: the chat beside a PDF, a whole non-PDF document with its chat, and the library.
 import { h, iconButton, icon, call, toast, dialog, debounce, extOf } from './dom.js';
 import { app, saveSettings, loadModels, currentModel } from './state.js';
-import { pickModel } from './picker.js';
+import { pickModel, EFFORT_NAME } from './picker.js';
 import { native } from './native.js';
 import { openViewer } from './open.js';
 import { Chat } from './chat.js';
@@ -122,7 +122,7 @@ async function start(id, pdf) {
 const modelBtn = app.modelButton = h('button', { type: 'button', id: 'model', title: 'Choose a model', onclick: pickModel });
 app.onmodel = () => {
   const m = currentModel();
-  modelBtn.replaceChildren(...[h('span', {}, m ? m.base || m.name : 'Choose a model'), m?.effort && h('small', {}, { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Max' }[m.effort]), icon('down')].filter(Boolean));
+  modelBtn.replaceChildren(...[h('span', {}, m ? m.base || m.name : 'Choose a model'), m?.effort && h('small', {}, EFFORT_NAME[m.effort]), icon('down')].filter(Boolean));
   tab?.chat?.refresh();
 };
 

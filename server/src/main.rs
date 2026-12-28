@@ -166,6 +166,14 @@ async fn api(app: Arc<App>, m: Method, path: &str, q: HashMap<String, String>, b
             cur["urls"] = app.models.urls_json().await;
             return ok(cur);
         }
+        ("services", id) => {
+            if m == Method::PUT {
+                app.models.add_service(&parse(&body)?).await?;
+            } else if m == Method::DELETE {
+                app.models.remove_service(id).await?;
+            }
+            return ok(app.models.services_json().await);
+        }
         ("docs", "") => {
             if m == Method::POST {
                 let name = q.get("name").and_then(|n| n.rsplit('/').next()).filter(|n| !n.is_empty()).unwrap_or("Untitled");
@@ -443,7 +451,7 @@ async fn main() {
         eprintln!("The library folder could not be opened: {e}");
         std::process::exit(1)
     });
-    let models = Models::new();
+    let models = Models::new(&lib.root);
     models.set_urls(&read_json(&lib.root.join("settings.json"))["urls"]).await;
     let app = Arc::new(App { port, lib, models, jobs: Default::default(), settings: Default::default() });
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap_or_else(|e| {
