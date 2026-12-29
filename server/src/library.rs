@@ -1,4 +1,3 @@
-//! Files on disk: each document has a folder with its copy, chat, marks and pictures.
 use crate::models::{exec, home, which, Res, Temp};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -17,7 +16,6 @@ pub fn read_json(p: &Path) -> Value {
     std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
 
-/// Written beside the target and renamed, so a crash never leaves half a file.
 pub fn write(p: &Path, data: &[u8]) -> Res<()> {
     let tmp = p.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| {
@@ -52,7 +50,6 @@ impl Library {
         let _one = self.adding.lock().await;
         let hash = format!("{:x}", Sha256::digest(data));
         let list = self.all();
-        // Same content, or the same place on disk with new content: either way the chat carries on.
         let old = list.iter().find(|m| m["hash"] == hash).or_else(|| from.and_then(|f| list.iter().find(|m| m["path"] == f)));
         let (dir, mut meta) = match old {
             Some(m) => (self.root.join("docs").join(m["id"].as_str().unwrap()), m.clone()),
@@ -81,7 +78,6 @@ impl Library {
         Ok(meta)
     }
 
-    /// Old Office formats and phone photos are converted with whatever the machine already has.
     pub async fn convert(&self, dir: &Path) -> Res<(PathBuf, String)> {
         let (out, kind) = (dir.join("converted"), dir.join("converted.kind"));
         if out.exists() {
@@ -104,7 +100,9 @@ impl Library {
                 made = Some((png, "image/png"));
             }
         } else if let Some(office) = match which("soffice").await { Some(p) => Some(p), None => which("libreoffice").await } {
-            let profile = format!("-env:UserInstallation=file://{}/profile", s(&tmp.0));
+            let raw_tmp = s(&tmp.0).replace('\\', "/");
+            let slash = if raw_tmp.starts_with('/') { "" } else { "/" };
+            let profile = format!("-env:UserInstallation=file://{slash}{raw_tmp}/profile");
             exec(&office, &["--headless", &profile, "--convert-to", "pdf", "--outdir", &s(&tmp.0), &s(&src)], 180).await?;
             made = Some((tmp.0.join("in.pdf"), "application/pdf"));
         } else if ["doc", "docx", "rtf", "odt", "webarchive"].contains(&ext.as_str()) {

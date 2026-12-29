@@ -63,7 +63,8 @@ export function pickModel() {
     const key = h('input', { type: 'password', placeholder: 'API key', 'aria-label': 'API key', autocomplete: 'off' });
     const kind = h('select', { 'aria-label': 'Service', onchange: () => { pick = SERVICES[kind.selectedIndex]; url.hidden = Boolean(pick); (pick ? key : url).focus(); } },
       SERVICES.map((v) => h('option', {}, v[1])), h('option', {}, 'Other'));
-    const say = h('p', { class: 'pnote' }, 'The key is kept in a private file on this Mac and is sent only to this service.');
+    const host = /Mac/.test(navigator.platform) ? 'this Mac' : 'this computer';
+    const say = h('p', { class: 'pnote' }, `The key is kept in a private file on ${host} and is sent only to this service.`);
     const save = h('button', { type: 'submit', class: 'btn main' }, 'Add');
     url.hidden = true;
     return h('form', {

@@ -128,7 +128,57 @@ export class FlowView extends Viewer {
     return out.join('').trim();
   }
 
-  picture(box) { return native('snapshot', { x: box.x, y: box.y, w: box.width, h: box.height }); }
+  async picture(box) {
+    if (window.webkit?.messageHandlers?.native) return native('snapshot', { x: box.x, y: box.y, w: box.width, h: box.height });
+    const { domToCanvas } = await import('modern-screenshot');
+    const pairs = [];
+    const inside = (el) => { const b = el.getBoundingClientRect(); return b.bottom > box.top - 4 && b.top < box.bottom + 4; };
+    const copy = (el) => {
+      const tall = el.getBoundingClientRect().height > 1200;
+      if (!tall || !el.children.length || /^(svg|CANVAS|IMG)$/i.test(el.tagName) || el.matches('.katex, .katex *')) {
+        const c = el.cloneNode(true);
+        const from = [el, ...el.querySelectorAll('canvas')].filter((x) => x.tagName === 'CANVAS');
+        const to = [c, ...c.querySelectorAll('canvas')].filter((x) => x.tagName === 'CANVAS');
+        from.forEach((k, i) => { const im = h('img', { src: k.toDataURL(), style: `${k.style.cssText};width:${k.offsetWidth}px;height:${k.offsetHeight}px` }); if (to[i] === c) c.replaceWith(im); else to[i].replaceWith(im); });
+        pairs.push([el, c]);
+        return c;
+      }
+      const c = el.cloneNode(false);
+      for (const k of el.childNodes) {
+        if (k.nodeType === 1) { if (inside(k) || k.tagName === 'COLGROUP') c.append(copy(k)); } else c.append(k.cloneNode());
+      }
+      return c;
+    };
+    const flow = this.body.getBoundingClientRect();
+    const wrap = this.body.cloneNode(false);
+    for (const k of this.body.children) if (inside(k)) wrap.append(copy(k));
+    wrap.querySelectorAll('.snipmark').forEach((e) => e.remove());
+    for (const [a, b] of pairs) if (/^(TR|TD|TH)$/.test(a.tagName)) [...a.children].forEach((c, i) => { if (b.children[i]) b.children[i].style.minWidth = `${c.getBoundingClientRect().width / this.size}px`; });
+    wrap.style.width = `${flow.width / this.size}px`;
+    wrap.style.margin = '0';
+    const stage = h('div', { class: 'stage', style: 'position:fixed;left:0;top:0;z-index:-5;pointer-events:none' }, wrap);
+    this.el.append(stage);
+    try {
+      const w0 = wrap.getBoundingClientRect();
+      const anchor = pairs.find(([a, b]) => b.isConnected && a.getBoundingClientRect().height);
+      if (!anchor) return null;
+      const a = anchor[0].getBoundingClientRect();
+      const b = anchor[1].getBoundingClientRect();
+      const x = b.left - w0.left + (box.left - a.left);
+      const y = b.top - w0.top + (box.top - a.top);
+      const scale = Math.min(2, 1600 / Math.max(box.width, box.height));
+      const fill = getComputedStyle(this.el).getPropertyValue('--paper').trim() || '#fff';
+      const full = await domToCanvas(wrap, { scale, backgroundColor: fill, width: w0.width, height: w0.height, timeout: 8000 });
+      const out = h('canvas');
+      out.width = Math.max(1, Math.round(box.width * scale));
+      out.height = Math.max(1, Math.round(box.height * scale));
+      const g = out.getContext('2d');
+      g.fillStyle = fill;
+      g.fillRect(0, 0, out.width, out.height);
+      g.drawImage(full, -x * scale, -y * scale);
+      return out.toDataURL('image/png');
+    } finally { stage.remove(); }
+  }
 }
 
 function plainText(el) {

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sidenote</title>
+  <link rel="stylesheet" href="/wincss.css">
+</head>
+<body>
+  <header id="toolbar"></header>
+  <div id="markup" class="accbar" role="toolbar" aria-label="Markup" hidden></div>
+  <div id="findbar" class="accbar" role="toolbar" aria-label="Find" hidden></div>
+  <nav id="tabrow" hidden>
+    <div id="tabs" role="tablist" aria-label="Open documents"></div>
+    <button id="addtab" class="ib" type="button" title="Open… (Ctrl+O)" aria-label="Open"></button>
+  </nav>
+  <main id="home" hidden></main>
+  <div id="work" hidden>
+    <aside id="side" aria-label="Sidebar" hidden></aside>
+    <div id="sidegrip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0" hidden></div>
+    <section id="mid" aria-label="Document">
+      <div id="reader"></div>
+      <div id="welcome" hidden></div>
+    </section>
+    <div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize chat" tabindex="0"></div>
+    <section id="panel" aria-label="Chat"><div id="chatslot"></div></section>
+  </div>
+  <script type="module" src="/win.js"></script>
+</body>
+</html>

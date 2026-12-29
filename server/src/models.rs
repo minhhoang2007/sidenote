@@ -1,4 +1,3 @@
-//! Everything that talks to a model: the installed CLIs and local servers.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use futures_util::StreamExt;
 use regex_lite::Regex;
@@ -45,25 +44,32 @@ pub struct Models {
     known: RwLock<HashMap<String, Value>>,
     agy: Mutex<Option<Vec<Value>>>,
     codex: Mutex<Option<Vec<Value>>>,
-    /// Client for online services. Unlike the local one it respects the system proxy.
     web: reqwest::Client,
     services: RwLock<Services>,
     keys: PathBuf,
     pub urls: RwLock<[String; 2]>,
 }
 
-/// Online services that speak the OpenAI API, each with its address and key.
 #[derive(Default)]
 struct Services {
     list: serde_json::Map<String, Value>,
     cache: HashMap<String, (std::time::Instant, Vec<Value>)>,
 }
 
-// ---------- processes ----------
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn command(bin: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(bin);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
 
 static SEARCH: OnceCell<String> = OnceCell::const_new();
 
-/// Apps get a very short PATH, so ask the login shell for the real one.
+#[cfg(unix)]
 async fn search_path() -> &'static str {
     SEARCH
         .get_or_init(|| async {
@@ -89,16 +95,66 @@ async fn search_path() -> &'static str {
         .await
 }
 
+#[cfg(windows)]
+async fn search_path() -> &'static str {
+    SEARCH
+        .get_or_init(|| async {
+            let mut dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+            let home = home();
+            for d in [".local\\bin", ".cargo\\bin", "bin", ".claude\\local", ".gemini\\bin", ".antigravity\\bin", ".bun\\bin", ".volta\\bin", "scoop\\shims"] {
+                dirs.push(home.join(d));
+            }
+            if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+                dirs.push(appdata.join("npm"));
+            }
+            if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+                for d in ["Programs\\Antigravity\\bin", "Programs\\claude", "Microsoft\\WinGet\\Links", "Programs\\Ollama"] {
+                    dirs.push(local.join(d));
+                }
+            }
+            for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+                if let Some(pf) = std::env::var_os(env_key).map(PathBuf::from) {
+                    dirs.push(pf.join("nodejs"));
+                    dirs.push(pf.join("LibreOffice\\program"));
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
+            dirs.retain(|d| !d.as_os_str().is_empty() && seen.insert(d.clone()));
+            std::env::join_paths(dirs).unwrap_or_default().to_string_lossy().into_owned()
+        })
+        .await
+}
+
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/".into())
 }
 
 pub async fn which(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(search_path().await).map(|d| d.join(name)).find(|p| p.is_file())
+    #[cfg(unix)]
+    {
+        std::env::split_paths(search_path().await).map(|d| d.join(name)).find(|p| p.is_file())
+    }
+    #[cfg(windows)]
+    {
+        let candidates = [format!("{name}.exe"), format!("{name}.cmd"), format!("{name}.bat"), name.to_string()];
+        for d in std::env::split_paths(search_path().await) {
+            for c in &candidates {
+                let p = d.join(c);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+        None
+    }
 }
 
 pub async fn exec(bin: &Path, args: &[&str], seconds: u64) -> Res<String> {
-    let run = Command::new(bin).args(args).env("PATH", search_path().await).stdin(Stdio::null()).kill_on_drop(true).output();
+    let mut cmd = command(bin);
+    let run = cmd.args(args).env("PATH", search_path().await).stdin(Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(seconds), run).await.map_err(|_| "It took too long.".to_string())?.map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -136,8 +192,8 @@ struct Cli<'a> {
 
 impl Cli<'_> {
     async fn once(&self, args: &[String], on: &mut (dyn FnMut(&Value) -> Res<()> + Send)) -> Res<()> {
-        let mut child = Command::new(self.bin)
-            .args(args)
+        let mut cmd = command(self.bin);
+        cmd.args(args)
             .current_dir(self.dir)
             .env("PATH", search_path().await)
             .env_remove("CLAUDECODE")
@@ -146,11 +202,11 @@ impl Cli<'_> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let group = child.id().map(|p| p as i32);
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let pid = child.id();
         let mut stdin = child.stdin.take().unwrap();
         let input = self.input.clone();
         tokio::spawn(async move {
@@ -167,9 +223,20 @@ impl Cli<'_> {
         loop {
             tokio::select! {
                 _ = self.cancel.cancelled() => {
-                    if let Some(g) = group { unsafe { libc::kill(-g, libc::SIGTERM); } }
-                    if tokio::time::timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-                        if let Some(g) = group { unsafe { libc::kill(-g, libc::SIGKILL); } }
+                    #[cfg(unix)]
+                    {
+                        if let Some(g) = pid.map(|p| p as i32) { unsafe { libc::kill(-g, libc::SIGTERM); } }
+                        if tokio::time::timeout(Duration::from_secs(2), child.wait()).await.is_err() {
+                            if let Some(g) = pid.map(|p| p as i32) { unsafe { libc::kill(-g, libc::SIGKILL); } }
+                        }
+                    }
+                    #[cfg(windows)]
+                    {
+                        if let Some(p) = pid {
+                            let mut tk = command(Path::new("taskkill"));
+                            let _ = tk.args(["/F", "/T", "/PID", &p.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().await;
+                        }
+                        let _ = child.kill().await;
                     }
                     return Ok(());
                 }
@@ -192,7 +259,6 @@ impl Cli<'_> {
         Ok(())
     }
 
-    /// Older versions may not know a flag. Drop the one they complain about and try again.
     async fn run(&self, mut args: Vec<String>, on: &mut (dyn FnMut(&Value) -> Res<()> + Send)) -> Res<()> {
         static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)(?:unknown (?:option|argument|flag)s?|unexpected argument|flag provided but not defined)[:\s]*['"]?-+([\w-]+)"#).unwrap());
         for _ in 0..6 {
@@ -205,9 +271,6 @@ impl Cli<'_> {
     }
 }
 
-// ---------- helpers ----------
-
-/// CLIs take one prompt, so earlier turns are written out as a transcript.
 fn transcript(m: &[Msg]) -> String {
     let (last, past) = m.split_last().expect("a question");
     if past.is_empty() {
@@ -217,7 +280,6 @@ fn transcript(m: &[Msg]) -> String {
     format!("Conversation so far:\n\n{}\n\n---\n\nThe reader now says:\n\n{}", lines.join("\n\n"), last.text)
 }
 
-/// Splits a data URL into its type and base64 body.
 pub fn data_url(u: &str) -> Option<(&str, &str)> {
     let (kind, body) = u.strip_prefix("data:")?.split_once(";base64,")?;
     kind.starts_with("image/").then_some((kind, body))
@@ -250,7 +312,6 @@ fn host(url: &str) -> &str {
     url.split("://").nth(1).unwrap_or(url)
 }
 
-// Rough: 2.5 characters per token is on the safe side for mixed English, Vietnamese and math.
 fn budget(ctx: u64, keep: u64) -> u64 {
     ((ctx.saturating_sub(keep) as f64 * 2.5) as u64).max(4000)
 }
@@ -284,8 +345,6 @@ impl Models {
         let u = self.urls.read().await;
         json!({ "ollama": u[0], "lmstudio": u[1] })
     }
-
-    // ---------- listing ----------
 
     pub async fn list(&self) -> Value {
         let (claude, codex, gemini, agy, ollama, lm, api) = tokio::join!(self.list_claude(), self.list_codex(), self.list_gemini(), self.list_agy(), self.list_ollama(), self.list_lmstudio(), self.list_api());
@@ -431,14 +490,10 @@ impl Models {
             .collect())
     }
 
-    // ---------- online services ----------
-
-    /// What the page may know about the services: everything but the keys.
     pub async fn services_json(&self) -> Value {
         json!(self.services.read().await.list.iter().map(|(id, s)| json!({ "id": id, "name": s["name"], "url": s["url"] })).collect::<Vec<_>>())
     }
 
-    /// Adds a service after checking that its address and key work.
     pub async fn add_service(&self, v: &Value) -> Res<()> {
         let id = v["id"].as_str().unwrap_or("");
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
@@ -468,12 +523,18 @@ impl Models {
         self.save_services(&s)
     }
 
-    /// Holds keys, so only this user may read the file.
     fn save_services(&self, s: &Services) -> Res<()> {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        use std::io::Write;
         let tmp = self.keys.with_extension("tmp");
         let _ = std::fs::remove_file(&tmp);
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
         f.write_all(json!(s.list).to_string().as_bytes()).and_then(|_| std::fs::rename(&tmp, &self.keys)).map_err(|e| e.to_string())
     }
 
@@ -525,8 +586,6 @@ impl Models {
             _ => Ok(models),
         }
     }
-
-    // ---------- running ----------
 
     pub async fn run(&self, reference: &str, mut r: Request<'_>) -> Res<()> {
         let (provider, id) = reference.split_once(':').ok_or("Pick a model first.")?;
@@ -723,7 +782,6 @@ async fn codex(r: Request<'_>) -> Res<()> {
     for i in save_images(&tmp.0, &images(r.messages))? {
         args.extend(strings(&["--image", &tmp.0.join(i).to_string_lossy()]));
     }
-    // Reads the prompt from stdin. The separator keeps --image from swallowing it.
     args.extend(strings(&["--", "-"]));
     let input = format!("{}\n\n=====\n\n{}\n\nAnswer in your reply only. Do not run commands or create files.", r.system, transcript(r.messages));
     let cli = Cli { bin: &bin, env: vec![], input, dir: &tmp.0, cancel: r.cancel };
@@ -800,7 +858,6 @@ async fn antigravity(r: Request<'_>) -> Res<()> {
         args.extend(strings(&["--model", r.model]));
     }
     let cli = Cli { bin: &bin, env: vec![], input: json!({ "event": "user", "message": { "content": prompt } }).to_string() + "\n", dir: &tmp.0, cancel: r.cancel };
-    // It only has to read and answer, so shell commands and file edits are switched off.
     let deny = json!(["command(*)", "write_file(*)"]);
     let locks = [
         strings(&["--settings", &json!({ "toolPermission": "request-review", "permissions": { "deny": deny } }).to_string()]),

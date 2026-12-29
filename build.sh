@@ -1,5 +1,4 @@
 #!/bin/bash
-# Builds dist/Sidenote.app. Set ARCHS="arm64 x86_64" for a universal app.
 set -euo pipefail
 cd "$(dirname "$0")"
 archs=${ARCHS:-$(uname -m)}
@@ -34,5 +33,5 @@ rm -r dist/tmp
 
 codesign --force --sign - "$app/MacOS/sidenote-server"
 codesign --force --sign - dist/Sidenote.app
-ditto -c -k --keepParent dist/Sidenote.app dist/Sidenote.zip
+ditto -c -k --keepParent dist/Sidenote.app dist/Sidenote-macOS.zip
 echo "Built dist/Sidenote.app"
